@@ -494,25 +494,37 @@ function renderGrid() {
     lazyImages(area, cur, kind);
 }
 
+var loadedImgs = {};   // 已加载过的图片：重绘时直接同步显示，避免闪烁
+
 function lazyImages(area, cur, kind) {
     if (observer) { observer.disconnect(); observer = null; }
     var imgs = area.querySelectorAll('img[data-lazy]');
     if (!imgs.length) return;
+    function keyOf(o) { return cur.partKey + '|' + kind + '|' + o.id + '|' + o.imageData.length; }
     function load(img) {
         var id = img.getAttribute('data-lazy');
         var o = S.getItem(cur.part, kind, id);
         img.removeAttribute('data-lazy');
         if (!o || !o.imageData) return;
-        img.onload = img.onerror = function () { img.classList.add('ld'); };
+        var k = keyOf(o);
+        if (loadedImgs[k]) img.classList.add('ld');
+        img.onload = img.onerror = function () { loadedImgs[k] = true; img.classList.add('ld'); };
         img.src = o.imageData;
+        if (img.complete && img.naturalWidth) { loadedImgs[k] = true; img.classList.add('ld'); }
     }
-    if (!('IntersectionObserver' in window)) { imgs.forEach(load); return; }
+    var pending = [];
+    imgs.forEach(function (img) {
+        var o = S.getItem(cur.part, kind, img.getAttribute('data-lazy'));
+        if (o && o.imageData && loadedImgs[keyOf(o)]) load(img); else pending.push(img);
+    });
+    if (!pending.length) return;
+    if (!('IntersectionObserver' in window)) { pending.forEach(load); return; }
     observer = new IntersectionObserver(function (entries) {
         entries.forEach(function (e) {
             if (e.isIntersecting) { load(e.target); observer.unobserve(e.target); }
         });
     }, { root: area, rootMargin: '500px 0px' });
-    imgs.forEach(function (i) { observer.observe(i); });
+    pending.forEach(function (i) { observer.observe(i); });
 }
 
 // ══════════════════════════════════════════════════════════
@@ -921,11 +933,24 @@ A['card'] = function (el) {
     var o = S.getItem(cur.part, 'outfit', id);
     var nowOn = S.toggleActive(id);
     afterActiveChange();
-    renderGrid(); renderStatus(); renderSide();
+    if (ui.flt.onlyActive) renderGrid();
+    else updateCardActive(el, nowOn);   // 原地更新，避免整页图片重载闪烁
+    renderStatus(); renderSide();
     if (o) toast(nowOn ? '✅ 已选：' + o.name : '已取消：' + o.name);
 };
 A['card-edit'] = function (el) { openEditor(host(), ui.tab, el.dataset.id); };
 A['card-more'] = function (el, e) { e.stopPropagation(); openItemMenu(el.dataset.id, el, true); };
+
+function updateCardActive(card, on) {
+    card.classList.toggle('on', on);
+    var img = card.querySelector('.om3-img');
+    var badge = card.querySelector('.om3-badge');
+    if (on && !badge && img) {
+        var b = document.createElement('div');
+        b.className = 'om3-badge'; b.innerHTML = '<i class="fa-solid fa-check"></i>';
+        img.insertBefore(b, img.firstChild.nextSibling || null);
+    } else if (!on && badge) badge.remove();
+}
 
 function toggleSelected(id, cardEl) {
     var i = state.batchSelected.indexOf(id);

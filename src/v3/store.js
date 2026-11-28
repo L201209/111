@@ -17,6 +17,50 @@ export { SHARED_CHAR_KEY, SHARED_CHAR_LABEL };
 
 var DEFAULT_USER_LABEL = '默认衣柜';
 
+
+// ── 分类自愈 ─────────────────────────────────────────────
+// 旧数据里分类可能是纯字符串、混合格式、空名，或条目引用了分类表里没有的分类。
+// 统一规范成 [{name, children:[字符串]}]，并把「条目在用但分类表缺失」的分类补回来。
+function healCats(part, kind) {
+    var K = KINDS[kind];
+    var cats = Array.isArray(part[K.cats]) ? part[K.cats] : [];
+    var items = Array.isArray(part[K.items]) ? part[K.items] : [];
+    var out = [], idx = {};
+    function addCat(name) {
+        if (typeof name !== 'string') return null;
+        name = name.trim();
+        if (!name) return null;
+        if (!idx[name]) { idx[name] = { name: name, children: [] }; out.push(idx[name]); }
+        return idx[name];
+    }
+    function addSub(cat, sub) {
+        var sn = typeof sub === 'string' ? sub : (sub && typeof sub === 'object' ? sub.name : '');
+        if (typeof sn !== 'string') return;
+        sn = sn.trim();
+        if (sn && cat.children.indexOf(sn) === -1) cat.children.push(sn);
+    }
+    cats.forEach(function (c) {
+        var obj = addCat(typeof c === 'string' ? c : (c && typeof c === 'object' ? c.name : ''));
+        if (obj && c && typeof c === 'object' && Array.isArray(c.children)) c.children.forEach(function (s) { addSub(obj, s); });
+    });
+    items.forEach(function (o) {
+        var cn = typeof o.category === 'string' ? o.category.trim() : '';
+        if (!cn) return;
+        var obj = addCat(cn);
+        if (o.category !== cn) o.category = cn;
+        if (typeof o.subCategory === 'string' && o.subCategory.trim()) addSub(obj, o.subCategory);
+    });
+    var changed = JSON.stringify(out) !== JSON.stringify(cats) || !Array.isArray(part[K.cats]);
+    if (changed) part[K.cats] = out;
+    return changed;
+}
+
+export function healPart(part) {
+    var a = healCats(part, 'outfit');
+    var b = healCats(part, 'acc');
+    return a || b;
+}
+
 // ══════════════════════════════════════════════════════════
 //  当前衣柜
 // ══════════════════════════════════════════════════════════
@@ -26,6 +70,7 @@ export function getCurrent() {
     var meta = loadMeta();
     var partKey = currentPartKey();
     var part = loadPartition(partKey);
+    if (healPart(part)) savePartition(partKey, part);
     if (meta.currentView === 'char' && meta.currentChar) {
         if (meta.currentChar === SHARED_CHAR_KEY) {
             return { kind: 'shared', charId: SHARED_CHAR_KEY, partKey: partKey, part: part, label: SHARED_CHAR_LABEL };
